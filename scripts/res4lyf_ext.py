@@ -41,21 +41,26 @@ def _parse_int(value: Any, default: int) -> int:
         return default
 
 
-def _current_toggles() -> tuple[bool, bool]:
+def _current_toggles() -> tuple[bool, bool, bool]:
     data = getattr(getattr(shared, "opts", None), "data", None) or {}
-    return bool(data.get("res4lyf_show_all_samplers", False)), bool(data.get("res4lyf_show_all_schedulers", False))
+    return (
+        bool(data.get("res4lyf_show_all_samplers", False)),
+        bool(data.get("res4lyf_show_all_schedulers", False)),
+        bool(data.get("res4lyf_show_implicit_samplers", False)),
+    )
 
 
 def _sync_from_opts() -> tuple[int, int]:
-    show_all_samplers, show_all_schedulers = _current_toggles()
+    show_all_samplers, show_all_schedulers, show_implicit_samplers = _current_toggles()
     return res4lyf_adapter.sync_registrations(
         show_all_samplers=show_all_samplers,
         show_all_schedulers=show_all_schedulers,
+        show_implicit_samplers=show_implicit_samplers,
     )
 
 
 def _hint_banner_html() -> str:
-    show_all_samplers, show_all_schedulers = _current_toggles()
+    show_all_samplers, show_all_schedulers, show_implicit_samplers = _current_toggles()
     cur_s, rem_s, tot_s = res4lyf_adapter.get_sampler_counts()
     cur_sch, rem_sch, tot_sch = res4lyf_adapter.get_scheduler_counts()
 
@@ -80,6 +85,11 @@ def _hint_banner_html() -> str:
             f"All {tot_sch} RES4LYF schedulers are active; showing {cur_s} curated samplers "
             f"(enable the remaining {rem_s} samplers in <b>Settings &rarr; RES4LYF</b>)."
         )
+    n_implicit = res4lyf_adapter.get_implicit_sampler_count()
+    if show_implicit_samplers:
+        msg += f" The {n_implicit} named implicit samplers (Radau, Gauss-Legendre, Lobatto, Crouzeix) are active."
+    else:
+        msg += f" The {n_implicit} named implicit samplers (Radau, Gauss-Legendre, Lobatto, Crouzeix) have their own toggle there."
     return f"<p style='font-size:0.9em; opacity:0.88; margin:0 0 8px 0;'>{msg}</p>"
 
 
@@ -105,6 +115,14 @@ def _on_ui_settings() -> None:
         shared.OptionInfo(
             False,
             "Show all remaining RES4LYF schedulers (adds sigmoid/easing/constant/variant schedules to Schedule type list)",
+            section=section,
+        ).needs_reload_ui(),
+    )
+    shared.opts.add_option(
+        "res4lyf_show_implicit_samplers",
+        shared.OptionInfo(
+            False,
+            "Show named RES4LYF implicit samplers (Radau IA/IIA, Gauss-Legendre, Lobatto IIIC, Crouzeix as SDE and ODE; one pass per step unless Implicit Steps is set)",
             section=section,
         ).needs_reload_ui(),
     )

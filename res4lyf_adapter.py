@@ -112,12 +112,44 @@ def _build_extended_sampler_specs() -> List[Dict[str, Any]]:
 
 _EXTENDED_SAMPLER_SPECS: List[Dict[str, Any]] = _build_extended_sampler_specs()
 
+# Named diagonally / fully implicit tableaus as SDE and ODE entries. They run the tableau once per step
+# (implicit_steps 0, the ClownsharKSampler default); the accordion's Implicit Steps adds iterations.
+_IMPLICIT_TABLEAUS: Tuple[Tuple[str, str, str], ...] = (
+    ("Radau IA 2S", "radau_ia_2s", "fully_implicit/radau_ia_2s"),
+    ("Radau IA 3S", "radau_ia_3s", "fully_implicit/radau_ia_3s"),
+    ("Radau IIA 2S", "radau_iia_2s", "fully_implicit/radau_iia_2s"),
+    ("Radau IIA 3S", "radau_iia_3s", "fully_implicit/radau_iia_3s"),
+    ("Gauss-Legendre 2S", "gauss_legendre_2s", "fully_implicit/gauss-legendre_2s"),
+    ("Gauss-Legendre 3S", "gauss_legendre_3s", "fully_implicit/gauss-legendre_3s"),
+    ("Lobatto IIIC 2S", "lobatto_iiic_2s", "fully_implicit/lobatto_iiic_2s"),
+    ("Crouzeix 2S", "crouzeix_2s", "diag_implicit/crouzeix_2s"),
+)
+
+_IMPLICIT_SAMPLER_SPECS: List[Dict[str, Any]] = [
+    {
+        "label": f"{label}{' ODE' if ode else ''}",
+        "comfy_id": f"{comfy_id}{'_ode' if ode else ''}",
+        "rk_spec": rk_spec,
+        "eta": 0.0 if ode else 0.5,
+        "eta_substep": 0.0 if ode else 0.5,
+        "second_order": True,
+        "implicit_steps": 0,
+    }
+    for ode in (False, True)
+    for label, comfy_id, rk_spec in _IMPLICIT_TABLEAUS
+]
+
 
 def get_sampler_counts() -> Tuple[int, int, int]:
     """Return (curated_count, extended_count, total_count)."""
     curated = len(_CURATED_SAMPLER_SPECS)
     remaining = len(_EXTENDED_SAMPLER_SPECS)
     return curated, remaining, curated + remaining
+
+
+def get_implicit_sampler_count() -> int:
+    """Return the number of named implicit samplers behind their own setting."""
+    return len(_IMPLICIT_SAMPLER_SPECS)
 
 
 def _is_native_sampler_call(model: Any, extra_args: Optional[Dict[str, Any]]) -> bool:
@@ -254,6 +286,7 @@ def make_res4lyf_sampler_fn(spec: Dict[str, Any]) -> Callable[..., torch.Tensor]
     rk_spec = spec["rk_spec"]
     default_eta = float(spec.get("eta", 0.5))
     default_eta_substep = float(spec.get("eta_substep", default_eta))
+    default_implicit_steps = int(spec.get("implicit_steps", 1))
 
     def _sample_res4lyf(
         model: Any,
@@ -282,8 +315,8 @@ def make_res4lyf_sampler_fn(spec: Dict[str, Any]) -> Callable[..., torch.Tensor]
         use_override = bool(active and active.get("override_options"))
         rk_type, implicit_sampler_name = process_sampler_name(rk_spec)
 
-        implicit_diag = 1 if rk_spec.startswith("diag_implicit/") else 0
-        implicit_full = 1 if rk_spec.startswith("fully_implicit/") else 0
+        implicit_diag = default_implicit_steps if rk_spec.startswith("diag_implicit/") else 0
+        implicit_full = default_implicit_steps if rk_spec.startswith("fully_implicit/") else 0
 
         if use_override:
             eta = float(active.get("eta", default_eta))
@@ -666,14 +699,18 @@ def _make_classic_scheduler_wrapper(handler: Callable[[Any, int], torch.Tensor])
     return _classic_scheduler
 
 
-def sync_registrations(*, show_all_samplers: bool = False, show_all_schedulers: bool = False) -> Tuple[int, int]:
+def sync_registrations(*, show_all_samplers: bool = False, show_all_schedulers: bool = False, show_implicit_samplers: bool = False) -> Tuple[int, int]:
     """Synchronize RES4LYF samplers and schedulers into reForge and ComfyUI registries."""
     import comfy.k_diffusion.sampling as k_sampling
     import comfy.samplers as comfy_samplers
     from modules import sd_samplers, sd_samplers_common, sd_samplers_kdiffusion, sd_schedulers
     from modules_forge import schedulers_extra
 
-    desired_samplers = list(_CURATED_SAMPLER_SPECS) + (list(_EXTENDED_SAMPLER_SPECS) if show_all_samplers else [])
+    desired_samplers = (
+        list(_CURATED_SAMPLER_SPECS)
+        + (list(_EXTENDED_SAMPLER_SPECS) if show_all_samplers else [])
+        + (list(_IMPLICIT_SAMPLER_SPECS) if show_implicit_samplers else [])
+    )
     desired_labels = {spec["label"] for spec in desired_samplers}
     desired_ids = {spec["comfy_id"] for spec in desired_samplers}
 
